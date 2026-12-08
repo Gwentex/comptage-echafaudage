@@ -8,7 +8,6 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <script>window.ENABLE_SW=true</script>
-
 <style>
   :root { --bg:#0f1626; --panel:#1b2540; --ink:#f4f6fb; --muted:#9aa6c4; --accent:#ffb703; --ok:#2ec27e; --bad:#e5484d; --blue:#3d8bfd; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -50,6 +49,14 @@
   .item .t { flex:1; font-size:17px; }
   .item .t b { font-size:24px; color:var(--accent); }
   .item button { min-height:56px; font-size:16px; padding:8px 10px; }
+  .list > * { flex-shrink:0; }
+  .elem { text-align:left; display:flex; flex-direction:column; gap:4px; min-height:84px; }
+  .elem small { font-weight:400; font-size:15px; color:var(--muted); }
+  .lib { background:var(--panel); border-radius:14px; padding:12px; font-size:16px; }
+  .lib h3 { margin:0 0 4px; font-size:20px; }
+  .lib table { width:100%; border-collapse:collapse; margin-top:8px; font-size:15px; }
+  .lib td, .lib th { padding:4px 6px; border-bottom:1px solid #2b3963; text-align:right; }
+  .lib td:first-child, .lib th:first-child { text-align:left; }
   .empty { color:var(--muted); text-align:center; font-size:20px; margin-top:40px; }
 </style>
 </head>
@@ -60,8 +67,20 @@
 <section class="screen home on" id="sHome">
   <button class="primary" id="takePhoto">📷 Nouvelle photo</button>
   <button id="openHist">📋 Comptages enregistrés</button>
+  <button id="openLib">📚 Bibliothèque Metrix</button>
   <p class="hint">Tout reste sur le téléphone. Aucune photo n'est envoyée.</p>
   <input type="file" id="file" accept="image/*" capture="environment" hidden>
+</section>
+
+<!-- Choix de l'élément -->
+<section class="screen" id="sElem">
+  <p class="hint">Quel élément comptez-vous ?</p>
+  <div class="list" id="elemList"></div>
+</section>
+
+<!-- Bibliothèque -->
+<section class="screen" id="sLib">
+  <div class="list" id="libList"></div>
 </section>
 
 <!-- Comptage -->
@@ -96,10 +115,9 @@
 <section class="screen" id="sSave">
   <form id="saveForm" onsubmit="return false">
     <div style="font-size:28px;font-weight:800">Total : <span id="saveTotal" style="color:var(--accent)">0</span></div>
-    <label>Matériel
-      <div class="chips" id="typeChips"></div>
-      <input id="fType" placeholder="ex. Montant 2 m" autocomplete="off">
-    </label>
+    <label>Élément<select id="fFam"></select></label>
+    <label>Longueur (référence Metrix)<select id="fRef"></select></label>
+    <label>Précision (facultatif)<input id="fType" placeholder="ex. couleur, état" autocomplete="off"></label>
     <label>Zone<input id="fZone" placeholder="ex. Pont 3 bâbord" autocomplete="off"></label>
     <label>Date<input id="fDate" type="datetime-local"></label>
     <label>Remarque<input id="fNote" placeholder="facultatif" autocomplete="off"></label>
@@ -221,6 +239,8 @@
     const nw0 = Math.round(w * base), nh0 = Math.round(h * base);
     const img0 = planes.map(P => resize(P, w, h, nw0, nh0));
     const temps = examples.map(e => patch(img0, nw0, nh0, Math.round(e.x * base), Math.round(e.y * base), R));
+    if (opts.library) for (const t of opts.library) if (t[0].length === temps[0]?.[0]?.length || !temps.length) temps.push(t);
+    if (!temps.length) return [];
     const cands = [];
     for (const sc of scales) {
       const f = base * sc, nw = Math.round(w * f), nh = Math.round(h * f);
@@ -257,14 +277,128 @@
     return kept;
   }
 
-  const api = { prepare, select };
+
+  // Extrait les gabarits (format bibliothèque) des exemples donnés.
+  function extract(planes, w, h, examples, radius, R) {
+    R = R || 8;
+    const base = R / radius, nw = Math.round(w * base), nh = Math.round(h * base);
+    const img = planes.map(P => resize(P, w, h, nw, nh));
+    return examples.map(e => patch(img, nw, nh, Math.round(e.x * base), Math.round(e.y * base), R));
+  }
+
+  function dot(a, b) { let s = 0; for (let p = 0; p < a.length; p++) for (let i = 0; i < a[p].length; i++) s += a[p][i] * b[p][i]; return s; }
+
+  // Estime la taille d'une pièce touchée en la comparant aux gabarits de la bibliothèque.
+  // Cherche aussi le meilleur centre autour du point touché. Retourne {x,y,r,score}.
+  function estimate(planes, w, h, pt, library, R) {
+    R = R || 8;
+    if (!library || !library.length) return null;
+    const M = Math.max(w, h); let best = { score: -2 };
+    for (let r = M * 0.008; r <= M * 0.09; r *= 1.08) {
+      const base = R / r, nw = Math.round(w * base), nh = Math.round(h * base);
+      if (nw < 2 * R + 3 || nh < 2 * R + 3) continue;
+      const img = planes.map(P => resize(P, w, h, nw, nh));
+      const cx = Math.round(pt.x * base), cy = Math.round(pt.y * base);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const t = patch(img, nw, nh, cx + dx, cy + dy, R);
+        for (const L of library) { const v = dot(t, L); if (v > best.score) best = { score: v, r, x: (cx + dx + 0.5) / base, y: (cy + dy + 0.5) / base }; }
+      }
+    }
+    return best;
+  }
+
+  // Sérialisation compacte d'un gabarit (entiers -127..127 en base64).
+  function pack(t) {
+    const n = t[0].length, b = new Int8Array(3 * n);
+    let m = 0; for (const v of t) for (const x of v) m = Math.max(m, Math.abs(x));
+    t.forEach((v, p) => v.forEach((x, i) => { b[p * n + i] = Math.round(x / m * 127); }));
+    let s = ''; for (const x of new Uint8Array(b.buffer)) s += String.fromCharCode(x);
+    return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64'));
+  }
+  function unpack(str) {
+    const s = typeof atob !== 'undefined' ? atob(str) : Buffer.from(str, 'base64').toString('binary');
+    const b = new Int8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = (s.charCodeAt(i) << 24) >> 24;
+    const n = b.length / 3, t = [0, 1, 2].map(p => Float32Array.from(b.subarray(p * n, (p + 1) * n)));
+    let q = 0; for (const v of t) for (const x of v) q += x * x; q = Math.sqrt(q) || 1;
+    for (const v of t) for (let i = 0; i < n; i++) v[i] /= q;
+    return t;
+  }
+
+  // Garde les k gabarits de la bibliothèque les plus proches de la pièce t (plus rapide, moins de faux repères).
+  function nearest(t, library, k) {
+    return library.map(L => [dot(t, L), L]).sort((a, b) => b[0] - a[0]).slice(0, k).map(x => x[1]);
+  }
+
+  const api = { prepare, select, extract, estimate, nearest, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Detector = api;
 })(typeof self !== 'undefined' ? self : this);
 </script>
+<script>// Bibliothèque Plettac Metrix (Altrad) : familles d'éléments, forme vue en bout, références catalogue.
+// Source : Plettac Metrix User Guide (TRAD UK). Poids en kg, longueurs en m (entraxe pour moises et diagonales).
+const METRIX = {
+  montant: {
+    nom: 'Montant', vue: 'Bout de tube rond Ø 48,3 mm (ép. 3,2 mm), rosaces tous les 50 cm',
+    seuil: 0.62, // sensibilité par défaut, réglée sur vos photos
+    refs: [
+      ['285001', 4.00, 18.84], ['285005', 3.00, 14.37], ['285010', 2.50, 12.13], ['285015', 2.00, 9.90],
+      ['285020', 1.50, 7.66], ['285025', 1.00, 5.43], ['285030', 0.50, 3.19],
+    ],
+  },
+  moise: {
+    nom: 'Moise', vue: 'Tête à clavette (forme en dôme, trou carré, clavette dessous), couleur selon la longueur',
+    seuil: 0.6,
+    refs: [
+      ['285101', 3.00, 10.11], ['285103', 2.50, 8.53], ['285106', 2.00, 6.96], ['285109', 1.50, 5.38],
+      ['285112', 1.00, 4.03], ['285115', 0.70, 3.09], ['285118', 0.50, 2.23], ['285121', 0.40, 2.03],
+      ['285124', 0.30, 1.67], ['285127', 0.18, 1.24],
+    ],
+  },
+  moiseRenf: {
+    nom: 'Moise renforcée', vue: 'Tête à clavette, profil renforcé sous le tube',
+    seuil: 0.6,
+    refs: [['285130', 3.00, 18.99], ['285133', 2.50, 15.82], ['285136', 2.00, 12.65], ['285139', 1.50, 9.48]],
+  },
+  diagonale: {
+    nom: 'Diagonale', vue: 'Tête à clavette pivotante',
+    seuil: 0.6,
+    refs: [
+      ['285201', 3.00, 12.44], ['285205', 2.50, 11.23], ['285210', 2.00, 10.12], ['285215', 1.50, 9.16],
+      ['285220', 1.00, 8.43], ['285225', 0.70, 8.12],
+    ],
+  },
+  plancher: {
+    nom: 'Plancher acier', vue: 'Profil en U vu en bout (largeur 300 ou 200 mm)',
+    seuil: 0.6,
+    refs: [['285301', 3.00, 22.71], ['285310', 0.70, 6.07], ['285312', 3.00, 18.20], ['285322', 0.70, 5.17]],
+  },
+  plinthe: {
+    nom: 'Plinthe', vue: 'Plat de 150 mm vu en bout',
+    seuil: 0.6,
+    refs: [['285401', 3.00, 8.12], ['285440', 0.30, 1.09], ['285445', 3.00, 6.35], ['285470', 0.70, 1.69]],
+  },
+  verin: {
+    nom: 'Vérin / embase', vue: 'Tige filetée et platine',
+    seuil: 0.6,
+    refs: [['285080', 0.61, 3.58], ['285075', 0.80, 4.29], ['285085', 0.40, 2.87], ['285070', 0.33, 2.09]],
+  },
+  autre: { nom: 'Autre', vue: 'Élément libre : montrez des exemples', seuil: 0.55, refs: [] },
+};
+
+const SEEDS = {"montant":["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"],"moise":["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"]};</script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const TYPES = ['Montant', 'Moise', 'Tube', 'Diagonale', 'Cadre', 'Plancher', 'Plinthe', 'Collier', 'Vérin'];
+
+// ---------- Bibliothèque de formes (gabarits de départ + gabarits appris sur vos photos) ----------
+const LIB_KEY = 'bibliotheque-v1';
+function learned() { try { return JSON.parse(localStorage.getItem(LIB_KEY)) || {}; } catch (e) { return {}; } }
+function libPacks(fam) { return (SEEDS[fam] || []).concat(learned()[fam] || []); }
+function libFor(fam) { return libPacks(fam).map(Detector.unpack); }
+function learn(fam, packs) {
+  const l = learned(); l[fam] = (l[fam] || []).concat(packs).slice(-16);
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(l)); } catch (e) {}
+}
+function fmtLen(m) { return String(m.toFixed(2)).replace('.', ',') + ' m'; }
 
 // ---------- Stockage local (IndexedDB) ----------
 const DB = {
@@ -280,7 +414,7 @@ const DB = {
 const S = {
   img: null, W: 0, H: 0,           // photo (pixels de travail)
   planes: null, gw: 0, gh: 0, gs: 1, // image réduite pour la détection
-  examples: [], radius: 20, roi: null,
+  examples: [], radius: 20, roi: null, fam: 'autre', lib: [],
   cands: null, thr: 0.55, auto: [],  // pièces détectées
   added: [], removed: new Set(),     // corrections
   history: [], mode: 'example',
@@ -314,8 +448,18 @@ $('file').onchange = async e => {
   for (let i = 0; i < n; i++) { S.planes[0][i] = px[4 * i]; S.planes[1][i] = px[4 * i + 1]; S.planes[2][i] = px[4 * i + 2]; }
   S.gw = d.width; S.gh = d.height;
   Object.assign(S, { examples: [], radius: Math.round(S.W * 0.025), roi: null, cands: null, auto: [], added: [], removed: new Set(), history: [] });
-  setMode('example'); show('sCount'); draw();
+  renderElems(); show('sElem');
 };
+function renderElems() {
+  const L = $('elemList'); L.innerHTML = '';
+  for (const [k, f] of Object.entries(METRIX)) {
+    const b = document.createElement('button'); b.className = 'elem';
+    const n = libPacks(k).length;
+    b.innerHTML = `<span>${esc(f.nom)}</span><small>${esc(f.vue)}${n ? ' · ' + n + ' formes connues' : ''}</small>`;
+    b.onclick = () => { S.fam = k; S.thr = f.seuil; S.lib = libFor(k); S.useLib = null; setMode('example'); show('sCount'); draw(); };
+    L.appendChild(b);
+  }
+}
 
 // ---------- Liste finale des pièces ----------
 function points() {
@@ -369,7 +513,7 @@ function setMode(m) {
   const fixing = m === 'fix' || (m === 'pan' && S.cands);
   $('exBar').style.display = fixing ? 'none' : ''; $('fixBar').style.display = fixing ? '' : 'none';
   $('hint').textContent = {
-    example: 'Touchez 1 à 3 pièces bien visibles. Ajustez la taille du cercle jaune, puis Détecter.',
+    example: S.lib.length ? 'Touchez UNE pièce bien visible : la taille est trouvée seule. Puis Détecter.' : 'Touchez 1 à 3 pièces bien visibles. Ajustez la taille du cercle jaune, puis Détecter.',
     zone: 'Glissez le doigt pour encadrer la pile (facultatif, évite les faux repères autour).',
     fix: 'Touchez une pièce oubliée pour l\'ajouter, touchez un repère pour le retirer.',
     pan: 'Glissez pour déplacer la photo. Boutons ＋／－ pour zoomer.',
@@ -378,13 +522,13 @@ function setMode(m) {
 document.querySelectorAll('#modeBar button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $('rMinus').onclick = () => { S.radius = Math.max(4, Math.round(S.radius / 1.15)); draw(); };
 $('rPlus').onclick = () => { S.radius = Math.round(S.radius * 1.15) + 1; draw(); };
-$('exClear').onclick = () => { S.examples = []; S.roi = null; S.cands = null; S.auto = []; S.added = []; S.removed = new Set(); S.history = []; draw(); };
+$('exClear').onclick = () => { S.useLib = null; S.examples = []; S.roi = null; S.cands = null; S.auto = []; S.added = []; S.removed = new Set(); S.history = []; draw(); };
 $('detect').onclick = () => {
   if (!S.examples.length) { $('hint').textContent = 'Touchez d\'abord au moins une pièce en mode Exemple.'; return; }
   $('busy').style.display = 'flex';
   setTimeout(() => {
     const g = S.gs, roi = S.roi && { x0: S.roi.x0 * g, y0: S.roi.y0 * g, x1: S.roi.x1 * g, y1: S.roi.y1 * g };
-    S.cands = Detector.prepare(S.planes, S.gw, S.gh, S.examples.map(e => ({ x: e.x * g, y: e.y * g })), S.radius * g, { roi });
+    S.cands = Detector.prepare(S.planes, S.gw, S.gh, S.examples.map(e => ({ x: e.x * g, y: e.y * g })), S.radius * g, { roi, library: S.useLib || [] });
     refilter(); S.added = []; S.history = [];
     $('busy').style.display = 'none'; setMode('fix'); draw();
   }, 50);
@@ -408,7 +552,18 @@ cv.addEventListener('pointermove', ev => {
 cv.addEventListener('pointerup', ev => {
   if (!drag) return; const p = imgPt(ev), moved = drag.moved; drag = null;
   if (moved || p.x < 0 || p.y < 0 || p.x > S.W || p.y > S.H) return;
-  if (S.mode === 'example') { if (S.examples.length >= 3) S.examples.shift(); S.examples.push({ x: p.x, y: p.y }); draw(); }
+  if (S.mode === 'example') {
+    if (S.lib.length && !S.examples.length) {
+      const g = S.gs, e = Detector.estimate(S.planes, S.gw, S.gh, { x: p.x * g, y: p.y * g }, S.lib);
+      if (e && e.score > 0.4) {
+        S.radius = e.r / g; S.examples.push({ x: e.x / g, y: e.y / g });
+        const t = Detector.extract(S.planes, S.gw, S.gh, [{ x: e.x, y: e.y }], e.r)[0];
+        S.useLib = Detector.nearest(t, S.lib, 4); // les 4 formes connues les plus proches de cette pièce
+        draw(); return;
+      }
+    }
+    if (S.examples.length >= 3) S.examples.shift(); S.examples.push({ x: p.x, y: p.y }); draw();
+  }
   else if (S.mode === 'fix') tapFix(p);
 });
 function tapFix(p) {
@@ -424,9 +579,15 @@ function tapFix(p) {
 
 // ---------- Enregistrement ----------
 function localISO(d) { const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; }
-TYPES.forEach(t => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = () => { $('fType').value = t; }; $('typeChips').appendChild(b); });
+function fillRefs() {
+  const f = METRIX[$('fFam').value];
+  $('fRef').innerHTML = '<option value="">Non précisée</option>' + f.refs.map((r, i) => `<option value="${i}">${fmtLen(r[1])} · réf. ${r[0]} · ${String(r[2]).replace('.', ',')} kg</option>`).join('');
+}
+$('fFam').innerHTML = Object.entries(METRIX).map(([k, f]) => `<option value="${k}">${esc(f.nom)}</option>`).join('');
+$('fFam').onchange = fillRefs;
 $('toSave').onclick = () => {
   $('saveTotal').textContent = points().length;
+  $('fFam').value = S.fam; fillRefs();
   $('fDate').value = localISO(new Date());
   $('fZone').value = localStorage.getItem('lastZone') || '';
   show('sSave');
@@ -434,10 +595,19 @@ $('toSave').onclick = () => {
 $('backCount').onclick = () => show('sCount');
 $('doSave').onclick = async () => {
   const pts = points(), rec = {
-    id: Date.now().toString(36), type: $('fType').value.trim() || 'Non précisé', zone: $('fZone').value.trim(),
+    id: Date.now().toString(36), zone: $('fZone').value.trim(),
     date: $('fDate').value || localISO(new Date()), note: $('fNote').value.trim(), total: pts.length,
     auto: pts.filter(p => !p.manual).length, manual: pts.filter(p => p.manual).length,
   };
+  const fam = $('fFam').value, F = METRIX[fam], ref = F.refs[$('fRef').value];
+  rec.fam = fam; rec.code = ref ? ref[0] : ''; rec.len = ref ? ref[1] : ''; rec.kg = ref ? ref[2] : '';
+  rec.kgTotal = ref ? Math.round(ref[2] * rec.total * 10) / 10 : '';
+  rec.type = [F.nom, ref ? fmtLen(ref[1]) : '', $('fType').value.trim()].filter(Boolean).join(' ');
+  // la bibliothèque apprend la forme des exemples touchés sur cette photo
+  if (S.examples.length && fam === S.fam && fam !== 'autre') {
+    const g = S.gs;
+    learn(fam, Detector.extract(S.planes, S.gw, S.gh, S.examples.map(e => ({ x: e.x * g, y: e.y * g })), S.radius * g).map(Detector.pack));
+  }
   localStorage.setItem('lastZone', rec.zone);
   rec.photo = await annotated(rec, pts);
   await DB.put(rec); $('fNote').value = '';
@@ -477,12 +647,29 @@ async function share(blob, name, type) {
 }
 $('csvAll').onclick = async () => {
   const items = await DB.all(), q = s => '"' + String(s).replace(/"/g, '""') + '"';
-  const rows = [['Date', 'Heure', 'Matériel', 'Zone', 'Total', 'Détectés auto', 'Ajoutés main', 'Remarque']]
-    .concat(items.map(it => [it.date.slice(0, 10), it.date.slice(11, 16), it.type, it.zone, it.total, it.auto, it.manual, it.note]));
+  const n = v => v === '' || v == null ? '' : String(v).replace('.', ',');
+  const rows = [['Date', 'Heure', 'Matériel', 'Réf. Metrix', 'Longueur (m)', 'Zone', 'Total', 'Poids unitaire (kg)', 'Poids total (kg)', 'Détectés auto', 'Ajoutés main', 'Remarque']]
+    .concat(items.map(it => [it.date.slice(0, 10), it.date.slice(11, 16), it.type, it.code || '', n(it.len), it.zone, it.total, n(it.kg), n(it.kgTotal), it.auto, it.manual, it.note]));
   const csv = '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n');
   share(new Blob([csv], { type: 'text/csv' }), `comptages_${localISO(new Date()).slice(0, 10)}.csv`, 'text/csv');
 };
 $('openHist').onclick = async () => { await renderList(); show('sHist'); };
+$('openLib').onclick = () => { renderLib(); show('sLib'); };
+function renderLib() {
+  const L = $('libList'), l = learned(); L.innerHTML = '';
+  for (const [k, f] of Object.entries(METRIX)) {
+    const d = document.createElement('div'); d.className = 'lib';
+    const seeds = (SEEDS[k] || []).length, mine = (l[k] || []).length;
+    d.innerHTML = `<h3>${esc(f.nom)}</h3><div>${esc(f.vue)}</div><div>Formes connues : ${seeds} de départ + ${mine} apprises sur vos photos</div>` +
+      (f.refs.length ? '<table><tr><th>Réf.</th><th>Longueur</th><th>Poids</th></tr>' + f.refs.map(r => `<tr><td>${r[0]}</td><td>${fmtLen(r[1])}</td><td>${String(r[2]).replace('.', ',')} kg</td></tr>`).join('') + '</table>' : '');
+    if (mine) {
+      const b = document.createElement('button'); b.textContent = 'Oublier les formes apprises'; b.style.marginTop = '8px';
+      b.onclick = () => { if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'Sûr ? Touchez encore'; return; } const x = learned(); delete x[k]; localStorage.setItem(LIB_KEY, JSON.stringify(x)); renderLib(); };
+      d.appendChild(b);
+    }
+    L.appendChild(d);
+  }
+}
 
 // ---------- Démarrage ----------
 DB.open().catch(() => alert('Stockage indisponible : les comptages ne pourront pas être enregistrés.'));
