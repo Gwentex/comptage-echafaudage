@@ -129,6 +129,7 @@
 <!-- Historique -->
 <section class="screen" id="sHist">
   <div class="bar bar2"><button id="csvAll" class="primary">📄 Export CSV</button><button id="histNew">📷 Nouvelle photo</button></div>
+  <div class="bar" style="padding-top:0"><button id="trainExp">🧠 Envoyer pour entraîner la détection</button></div>
   <div class="list" id="list"></div>
 </section>
 
@@ -362,6 +363,10 @@ $('doSave').onclick = async () => {
   }
   localStorage.setItem('lastZone', rec.zone);
   rec.photo = await annotated(rec, pts);
+  // données d'entraînement : photo d'origine + position de chaque pièce (après vos corrections)
+  rec.orig = await new Promise(ok => S.img.toBlob(ok, 'image/jpeg', 0.9));
+  rec.w = S.W; rec.h = S.H; rec.r = Math.round(S.radius * 10) / 10;
+  rec.pts = pts.map(p => [Math.round(p.x), Math.round(p.y)]);
   await DB.put(rec); $('fNote').value = '';
   await renderList(); show('sHist');
 };
@@ -404,6 +409,14 @@ $('csvAll').onclick = async () => {
     .concat(items.map(it => [it.date.slice(0, 10), it.date.slice(11, 16), it.type, it.code || '', n(it.len), it.zone, it.total, n(it.kg), n(it.kgTotal), it.auto, it.manual, it.note]));
   const csv = '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n');
   share(new Blob([csv], { type: 'text/csv' }), `comptages_${localISO(new Date()).slice(0, 10)}.csv`, 'text/csv');
+};
+$('trainExp').onclick = async () => {
+  const items = (await DB.all()).filter(it => it.orig && it.pts);
+  if (!items.length) { $('list').insertAdjacentHTML('afterbegin', '<p class="empty">Aucun comptage avec données d\'entraînement pour l\'instant.</p>'); return; }
+  const b64 = blob => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+  const out = { format: 'comptage-echafaudage/entrainement', version: 1, items: [] };
+  for (const it of items) out.items.push({ fam: it.fam || 'autre', type: it.type, date: it.date, w: it.w, h: it.h, r: it.r, points: it.pts, image: await b64(it.orig) });
+  share(new Blob([JSON.stringify(out)], { type: 'application/json' }), `entrainement_${localISO(new Date()).slice(0, 10)}_${items.length}photos.json`, 'application/json');
 };
 $('openHist').onclick = async () => { await renderList(); show('sHist'); };
 $('openLib').onclick = () => { renderLib(); show('sLib'); };
