@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#14213d">
+<title>Comptage échafaudage</title>
+<!--MANIFEST-->
+<style>
+  :root { --bg:#0f1626; --panel:#1b2540; --ink:#f4f6fb; --muted:#9aa6c4; --accent:#ffb703; --ok:#2ec27e; --bad:#e5484d; --blue:#3d8bfd; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; overflow:hidden; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--panel); }
+  header h1 { font-size:20px; margin:0; flex:1; }
+  .screen { display:none; flex:1; flex-direction:column; min-height:0; }
+  .screen.on { display:flex; }
+  button, .btn { font:inherit; font-size:20px; font-weight:700; border:0; border-radius:14px; padding:16px 14px; min-height:64px; min-width:64px; color:var(--ink); background:#2b3963; cursor:pointer; touch-action:manipulation; }
+  button:active { filter:brightness(1.3); }
+  button.primary { background:var(--accent); color:#1a1a1a; }
+  button.ok { background:var(--ok); color:#06210f; }
+  button.bad { background:var(--bad); }
+  button.sel { outline:4px solid var(--accent); background:#3f5394; }
+  button:disabled { opacity:.4; }
+  .home { padding:20px; gap:16px; justify-content:center; }
+  .home button { font-size:26px; min-height:110px; }
+  .hint { color:var(--muted); font-size:17px; text-align:center; margin:0; padding:6px 10px; }
+  #stage { flex:1; position:relative; min-height:0; background:#000; touch-action:none; overflow:hidden; }
+  #cv { position:absolute; left:0; top:0; }
+  .total { position:absolute; right:10px; top:10px; background:rgba(0,0,0,.75); border:3px solid var(--accent); border-radius:14px; padding:6px 14px; font-size:34px; font-weight:800; pointer-events:none; }
+  .zoom { position:absolute; left:10px; top:10px; display:flex; flex-direction:column; gap:8px; }
+  .zoom button { min-height:56px; min-width:56px; padding:0; font-size:28px; background:rgba(30,40,70,.85); }
+  .bar { display:grid; gap:8px; padding:8px; background:var(--panel); }
+  .bar4 { grid-template-columns:repeat(4,1fr); }
+  .bar3 { grid-template-columns:repeat(3,1fr); }
+  .bar2 { grid-template-columns:1fr 1fr; }
+  .bar button { font-size:17px; padding:10px 4px; }
+  .bar button .ic { display:block; font-size:24px; }
+  #busy { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; font-size:26px; z-index:9; }
+  form, .list { padding:16px; overflow:auto; display:flex; flex-direction:column; gap:14px; }
+  label { font-size:18px; color:var(--muted); display:flex; flex-direction:column; gap:6px; }
+  input, select, textarea { font:inherit; font-size:22px; padding:14px; border-radius:12px; border:2px solid #3a4a78; background:#0c1222; color:var(--ink); min-height:60px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips button { font-size:18px; min-height:56px; padding:10px 14px; }
+  .item { background:var(--panel); border-radius:14px; padding:12px; display:flex; gap:12px; align-items:center; }
+  .item img { width:84px; height:84px; object-fit:cover; border-radius:10px; }
+  .item .t { flex:1; font-size:17px; }
+  .item .t b { font-size:24px; color:var(--accent); }
+  .item button { min-height:56px; font-size:16px; padding:8px 10px; }
+  .list > * { flex-shrink:0; }
+  .elem { text-align:left; display:flex; flex-direction:column; gap:4px; min-height:84px; }
+  .elem small { font-weight:400; font-size:15px; color:var(--muted); }
+  .lib { background:var(--panel); border-radius:14px; padding:12px; font-size:16px; }
+  .lib h3 { margin:0 0 4px; font-size:20px; }
+  .lib table { width:100%; border-collapse:collapse; margin-top:8px; font-size:15px; }
+  .lib td, .lib th { padding:4px 6px; border-bottom:1px solid #2b3963; text-align:right; }
+  .lib td:first-child, .lib th:first-child { text-align:left; }
+  .empty { color:var(--muted); text-align:center; font-size:20px; margin-top:40px; }
+</style>
+</head>
+<body>
+<header><h1 id="title">Comptage échafaudage</h1><button id="homeBtn" style="display:none;min-height:48px;font-size:16px;padding:8px 14px">Accueil</button></header>
+
+<!-- Accueil -->
+<section class="screen home on" id="sHome">
+  <button class="primary" id="takePhoto">📷 Nouvelle photo</button>
+  <button id="openHist">📋 Comptages enregistrés</button>
+  <button id="openLib">📚 Bibliothèque Metrix</button>
+  <p class="hint">Tout reste sur le téléphone. Aucune photo n'est envoyée.</p>
+  <input type="file" id="file" accept="image/*" capture="environment" hidden>
+</section>
+
+<!-- Choix de l'élément -->
+<section class="screen" id="sElem">
+  <p class="hint">Quel élément comptez-vous ?</p>
+  <div class="list" id="elemList"></div>
+</section>
+
+<!-- Bibliothèque -->
+<section class="screen" id="sLib">
+  <div class="list" id="libList"></div>
+</section>
+
+<!-- Comptage -->
+<section class="screen" id="sCount">
+  <p class="hint" id="hint">Touchez 1 à 3 pièces bien visibles pour montrer un exemple.</p>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div class="total" id="total">0</div>
+    <div class="zoom"><button id="zin">＋</button><button id="zout">－</button><button id="zfit">⤢</button></div>
+  </div>
+  <div class="bar bar4" id="modeBar">
+    <button data-mode="example" class="sel"><span class="ic">🎯</span>Exemple</button>
+    <button data-mode="zone"><span class="ic">▭</span>Zone</button>
+    <button data-mode="fix"><span class="ic">✋</span>Corriger</button>
+    <button data-mode="pan"><span class="ic">✥</span>Déplacer</button>
+  </div>
+  <div class="bar bar4" id="exBar">
+    <button id="rMinus"><span class="ic">－</span>Taille</button>
+    <button id="rPlus"><span class="ic">＋</span>Taille</button>
+    <button id="exClear" class="bad"><span class="ic">↺</span>Effacer</button>
+    <button id="detect" class="primary"><span class="ic">🔍</span>Détecter</button>
+  </div>
+  <div class="bar bar4" id="fixBar" style="display:none">
+    <button id="sMinus"><span class="ic">－</span>Moins</button>
+    <button id="sPlus"><span class="ic">＋</span>Plus</button>
+    <button id="undo"><span class="ic">↶</span>Annuler</button>
+    <button id="toSave" class="ok"><span class="ic">💾</span>Valider</button>
+  </div>
+</section>
+
+<!-- Enregistrement -->
+<section class="screen" id="sSave">
+  <form id="saveForm" onsubmit="return false">
+    <div style="font-size:28px;font-weight:800">Total : <span id="saveTotal" style="color:var(--accent)">0</span></div>
+    <label>Élément<select id="fFam"></select></label>
+    <label>Longueur (référence Metrix)<select id="fRef"></select></label>
+    <label>Précision (facultatif)<input id="fType" placeholder="ex. couleur, état" autocomplete="off"></label>
+    <label>Zone<input id="fZone" placeholder="ex. Pont 3 bâbord" autocomplete="off"></label>
+    <label>Date<input id="fDate" type="datetime-local"></label>
+    <label>Remarque<input id="fNote" placeholder="facultatif" autocomplete="off"></label>
+    <div class="bar2 bar" style="padding:0">
+      <button type="button" id="backCount">◀ Retour</button>
+      <button type="button" class="ok" id="doSave">💾 Enregistrer</button>
+    </div>
+  </form>
+</section>
+
+<!-- Historique -->
+<section class="screen" id="sHist">
+  <div class="bar bar2"><button id="csvAll" class="primary">📄 Export CSV</button><button id="histNew">📷 Nouvelle photo</button></div>
+  <div class="bar" style="padding-top:0"><button id="trainExp">🧠 Envoyer pour entraîner la détection</button></div>
+  <div class="list" id="list"></div>
+</section>
+
+<div id="busy">Détection…</div>
+
+<script>/*DETECTOR*/</script>
+<script>/*METRIX*/
+const SEEDS = /*SEEDS*/;</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+// ---------- Bibliothèque de formes (gabarits de départ + gabarits appris sur vos photos) ----------
+const LIB_KEY = 'bibliotheque-v1';
+function learned() { try { return JSON.parse(localStorage.getItem(LIB_KEY)) || {}; } catch (e) { return {}; } }
+function libPacks(fam) { return (SEEDS[fam] || []).concat(learned()[fam] || []); }
+function libFor(fam) { return libPacks(fam).map(Detector.unpack); }
+function learn(fam, packs) {
+  const l = learned(); l[fam] = (l[fam] || []).concat(packs).slice(-16);
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(l)); } catch (e) {}
+}
+function fmtLen(m) { return String(m.toFixed(2)).replace('.', ',') + ' m'; }
+
+// ---------- Stockage local (IndexedDB) ----------
+const DB = {
+  db: null,
+  open() { return new Promise((ok, ko) => { const r = indexedDB.open('comptage', 1); r.onupgradeneeded = () => r.result.createObjectStore('counts', { keyPath: 'id' }); r.onsuccess = () => { this.db = r.result; ok(); }; r.onerror = () => ko(r.error); }); },
+  tx(mode) { return this.db.transaction('counts', mode).objectStore('counts'); },
+  put(o) { return new Promise((ok, ko) => { const r = this.tx('readwrite').put(o); r.onsuccess = ok; r.onerror = () => ko(r.error); }); },
+  del(id) { return new Promise(ok => { this.tx('readwrite').delete(id).onsuccess = ok; }); },
+  all() { return new Promise(ok => { const r = this.tx('readonly').getAll(); r.onsuccess = () => ok(r.result.sort((a, b) => b.date.localeCompare(a.date))); }); },
+};
+
+// ---------- État ----------
+const S = {
+  img: null, W: 0, H: 0,           // photo (pixels de travail)
+  planes: null, gw: 0, gh: 0, gs: 1, // image réduite pour la détection
+  examples: [], radius: 20, roi: null, fam: 'autre', lib: [],
+  cands: null, thr: 0.55, auto: [],  // pièces détectées
+  added: [], removed: new Set(),     // corrections
+  history: [], mode: 'example',
+  view: { s: 1, x: 0, y: 0 },
+};
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(e => e.classList.toggle('on', e.id === id));
+  $('homeBtn').style.display = id === 'sHome' ? 'none' : '';
+  if (id === 'sCount') requestAnimationFrame(() => { resize(); fit(); });
+}
+
+// ---------- Chargement de la photo ----------
+$('takePhoto').onclick = $('histNew').onclick = () => { $('file').value = ''; $('file').click(); };
+$('homeBtn').onclick = () => show('sHome');
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => null);
+  let src = bmp;
+  if (!src) { src = new Image(); src.src = URL.createObjectURL(f); await src.decode(); }
+  const sw = src.width, sh = src.height, k = Math.min(1, 1600 / Math.max(sw, sh));
+  const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  S.img = c; S.W = c.width; S.H = c.height;
+  // image de détection (1000 px max)
+  const g = Math.min(1, 1000 / Math.max(S.W, S.H)); S.gs = g;
+  const d = document.createElement('canvas'); d.width = Math.round(S.W * g); d.height = Math.round(S.H * g);
+  d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+  const px = d.getContext('2d').getImageData(0, 0, d.width, d.height).data, n = d.width * d.height;
+  S.planes = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) { S.planes[0][i] = px[4 * i]; S.planes[1][i] = px[4 * i + 1]; S.planes[2][i] = px[4 * i + 2]; }
+  S.gw = d.width; S.gh = d.height;
+  Object.assign(S, { examples: [], radius: Math.round(S.W * 0.025), roi: null, cands: null, auto: [], added: [], removed: new Set(), history: [] });
+  renderElems(); show('sElem');
+};
+function renderElems() {
+  const L = $('elemList'); L.innerHTML = '';
+  for (const [k, f] of Object.entries(METRIX)) {
+    const b = document.createElement('button'); b.className = 'elem';
+    const n = libPacks(k).length;
+    b.innerHTML = `<span>${esc(f.nom)}</span><small>${esc(f.vue)}${n ? ' · ' + n + ' formes connues' : ''}</small>`;
+    b.onclick = () => { S.fam = k; S.thr = f.seuil; S.lib = libFor(k); S.useLib = null; setMode('example'); show('sCount'); draw(); };
+    L.appendChild(b);
+  }
+}
+
+// ---------- Liste finale des pièces ----------
+function points() {
+  const pts = S.auto.filter((p, i) => !S.removed.has(i)).concat(S.added);
+  // numérotation en lignes : de haut en bas puis de gauche à droite
+  const row = S.radius * 1.2;
+  return pts.slice().sort((a, b) => (Math.round(a.y / row) - Math.round(b.y / row)) || (a.x - b.x));
+}
+function refilter() {
+  if (!S.cands) return;
+  const sel = Detector.select(S.cands, S.thr, 1.1);
+  S.auto = sel.map(c => ({ x: c.x / S.gs, y: c.y / S.gs, r: c.r / S.gs }));
+  S.removed = new Set();
+}
+
+// ---------- Dessin ----------
+const cv = $('cv'), ctx = cv.getContext('2d');
+function resize() { const r = $('stage').getBoundingClientRect(), d = devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; cv.style.width = r.width + 'px'; cv.style.height = r.height + 'px'; draw(); }
+window.addEventListener('resize', () => $('sCount').classList.contains('on') && resize());
+function fit() { if (!S.img) return; const s = Math.min(cv.width / S.W, cv.height / S.H); S.view = { s, x: (cv.width - S.W * s) / 2, y: (cv.height - S.H * s) / 2 }; draw(); }
+function drawMarks(g, s, pts, withNumbers) {
+  const r = Math.max(6, S.radius * 0.55);
+  g.lineWidth = Math.max(2, 3 / s);
+  pts.forEach((p, i) => {
+    g.beginPath(); g.arc(p.x, p.y, r, 0, 7);
+    g.fillStyle = p.manual ? 'rgba(61,139,253,.45)' : 'rgba(46,194,126,.40)'; g.fill();
+    g.strokeStyle = p.manual ? '#3d8bfd' : '#2ec27e'; g.stroke();
+    if (withNumbers) {
+      g.font = `bold ${Math.max(10, r * 0.9)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.lineWidth = Math.max(2, r * 0.18); g.strokeStyle = '#000'; g.strokeText(i + 1, p.x, p.y);
+      g.fillStyle = '#fff'; g.fillText(i + 1, p.x, p.y); g.lineWidth = Math.max(2, 3 / s);
+    }
+  });
+}
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!S.img) return;
+  const v = S.view; ctx.setTransform(v.s, 0, 0, v.s, v.x, v.y);
+  ctx.drawImage(S.img, 0, 0);
+  if (S.roi) { ctx.strokeStyle = '#ffb703'; ctx.setLineDash([12 / v.s, 8 / v.s]); ctx.lineWidth = 3 / v.s; const z = S.roi; ctx.strokeRect(z.x0, z.y0, z.x1 - z.x0, z.y1 - z.y0); ctx.setLineDash([]); }
+  const pts = points();
+  drawMarks(ctx, v.s, pts, v.s * S.radius > 9);
+  for (const e of S.examples) { ctx.beginPath(); ctx.arc(e.x, e.y, S.radius, 0, 7); ctx.lineWidth = 4 / v.s; ctx.strokeStyle = '#ffb703'; ctx.stroke(); }
+  $('total').textContent = pts.length;
+}
+
+// ---------- Modes et boutons ----------
+function setMode(m) {
+  S.mode = m;
+  document.querySelectorAll('#modeBar button').forEach(b => b.classList.toggle('sel', b.dataset.mode === m));
+  const fixing = m === 'fix' || (m === 'pan' && S.cands);
+  $('exBar').style.display = fixing ? 'none' : ''; $('fixBar').style.display = fixing ? '' : 'none';
+  $('hint').textContent = {
+    example: S.lib.length ? 'Touchez UNE pièce bien visible : la taille est trouvée seule. Puis Détecter.' : 'Touchez 1 à 3 pièces bien visibles. Ajustez la taille du cercle jaune, puis Détecter.',
+    zone: 'Glissez le doigt pour encadrer la pile (facultatif, évite les faux repères autour).',
+    fix: 'Touchez une pièce oubliée pour l\'ajouter, touchez un repère pour le retirer.',
+    pan: 'Glissez pour déplacer la photo. Boutons ＋／－ pour zoomer.',
+  }[m];
+}
+document.querySelectorAll('#modeBar button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('rMinus').onclick = () => { S.radius = Math.max(4, Math.round(S.radius / 1.15)); draw(); };
+$('rPlus').onclick = () => { S.radius = Math.round(S.radius * 1.15) + 1; draw(); };
+$('exClear').onclick = () => { S.useLib = null; S.examples = []; S.roi = null; S.cands = null; S.auto = []; S.added = []; S.removed = new Set(); S.history = []; draw(); };
+$('detect').onclick = () => {
+  if (!S.examples.length) { $('hint').textContent = 'Touchez d\'abord au moins une pièce en mode Exemple.'; return; }
+  $('busy').style.display = 'flex';
+  setTimeout(() => {
+    const g = S.gs, roi = S.roi && { x0: S.roi.x0 * g, y0: S.roi.y0 * g, x1: S.roi.x1 * g, y1: S.roi.y1 * g };
+    S.cands = Detector.prepare(S.planes, S.gw, S.gh, S.examples.map(e => ({ x: e.x * g, y: e.y * g })), S.radius * g, { roi, library: S.useLib || [] });
+    refilter(); S.added = []; S.history = [];
+    $('busy').style.display = 'none'; setMode('fix'); draw();
+  }, 50);
+};
+$('sMinus').onclick = () => { S.thr = Math.min(0.95, S.thr + 0.04); refilter(); draw(); };
+$('sPlus').onclick = () => { S.thr = Math.max(0.2, S.thr - 0.04); refilter(); draw(); };
+$('undo').onclick = () => { const h = S.history.pop(); if (!h) return; if (h.t === 'add') S.added.pop(); else if (h.t === 'rmA') S.removed.delete(h.i); else if (h.t === 'rmM') S.added.splice(h.i, 0, h.p); draw(); };
+$('zin').onclick = () => zoomAt(1.4); $('zout').onclick = () => zoomAt(1 / 1.4); $('zfit').onclick = fit;
+function zoomAt(f, cx = cv.width / 2, cy = cv.height / 2) { const v = S.view; v.x = cx - (cx - v.x) * f; v.y = cy - (cy - v.y) * f; v.s *= f; draw(); }
+
+// ---------- Toucher ----------
+let drag = null;
+function imgPt(ev) { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, v = S.view; const sx = (ev.clientX - r.left) * d, sy = (ev.clientY - r.top) * d; return { sx, sy, x: (sx - v.x) / v.s, y: (sy - v.y) / v.s }; }
+cv.addEventListener('pointerdown', ev => { cv.setPointerCapture(ev.pointerId); const p = imgPt(ev); drag = { p0: p, moved: false, vx: S.view.x, vy: S.view.y }; });
+cv.addEventListener('pointermove', ev => {
+  if (!drag) return; const p = imgPt(ev);
+  if (Math.hypot(p.sx - drag.p0.sx, p.sy - drag.p0.sy) > 12) drag.moved = true;
+  if (S.mode === 'pan' || (S.mode === 'fix' && drag.moved)) { S.view.x = drag.vx + p.sx - drag.p0.sx; S.view.y = drag.vy + p.sy - drag.p0.sy; draw(); }
+  else if (S.mode === 'zone' && drag.moved) { S.roi = { x0: Math.min(p.x, drag.p0.x), y0: Math.min(p.y, drag.p0.y), x1: Math.max(p.x, drag.p0.x), y1: Math.max(p.y, drag.p0.y) }; draw(); }
+});
+cv.addEventListener('pointerup', ev => {
+  if (!drag) return; const p = imgPt(ev), moved = drag.moved; drag = null;
+  if (moved || p.x < 0 || p.y < 0 || p.x > S.W || p.y > S.H) return;
+  if (S.mode === 'example') {
+    if (S.lib.length && !S.examples.length) {
+      const g = S.gs, e = Detector.estimate(S.planes, S.gw, S.gh, { x: p.x * g, y: p.y * g }, S.lib);
+      if (e && e.score > 0.4) {
+        S.radius = e.r / g; S.examples.push({ x: e.x / g, y: e.y / g });
+        const t = Detector.extract(S.planes, S.gw, S.gh, [{ x: e.x, y: e.y }], e.r)[0];
+        S.useLib = Detector.nearest(t, S.lib, 4); // les 4 formes connues les plus proches de cette pièce
+        draw(); return;
+      }
+    }
+    if (S.examples.length >= 3) S.examples.shift(); S.examples.push({ x: p.x, y: p.y }); draw();
+  }
+  else if (S.mode === 'fix') tapFix(p);
+});
+function tapFix(p) {
+  const r = Math.max(S.radius * 0.7, 18 / S.view.s);
+  let best = null, bd = r * r;
+  S.added.forEach((q, i) => { const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2; if (d < bd) { bd = d; best = { t: 'rmM', i, p: q }; } });
+  S.auto.forEach((q, i) => { if (S.removed.has(i)) return; const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2; if (d < bd) { bd = d; best = { t: 'rmA', i }; } });
+  if (best) { if (best.t === 'rmA') S.removed.add(best.i); else S.added.splice(best.i, 1); S.history.push(best); }
+  else { S.added.push({ x: p.x, y: p.y, manual: true }); S.history.push({ t: 'add' }); }
+  if (navigator.vibrate) navigator.vibrate(25);
+  draw();
+}
+
+// ---------- Enregistrement ----------
+function localISO(d) { const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; }
+function fillRefs() {
+  const f = METRIX[$('fFam').value];
+  $('fRef').innerHTML = '<option value="">Non précisée</option>' + f.refs.map((r, i) => `<option value="${i}">${fmtLen(r[1])} · réf. ${r[0]} · ${String(r[2]).replace('.', ',')} kg</option>`).join('');
+}
+$('fFam').innerHTML = Object.entries(METRIX).map(([k, f]) => `<option value="${k}">${esc(f.nom)}</option>`).join('');
+$('fFam').onchange = fillRefs;
+$('toSave').onclick = () => {
+  $('saveTotal').textContent = points().length;
+  $('fFam').value = S.fam; fillRefs();
+  $('fDate').value = localISO(new Date());
+  $('fZone').value = localStorage.getItem('lastZone') || '';
+  show('sSave');
+};
+$('backCount').onclick = () => show('sCount');
+$('doSave').onclick = async () => {
+  const pts = points(), rec = {
+    id: Date.now().toString(36), zone: $('fZone').value.trim(),
+    date: $('fDate').value || localISO(new Date()), note: $('fNote').value.trim(), total: pts.length,
+    auto: pts.filter(p => !p.manual).length, manual: pts.filter(p => p.manual).length,
+  };
+  const fam = $('fFam').value, F = METRIX[fam], ref = F.refs[$('fRef').value];
+  rec.fam = fam; rec.code = ref ? ref[0] : ''; rec.len = ref ? ref[1] : ''; rec.kg = ref ? ref[2] : '';
+  rec.kgTotal = ref ? Math.round(ref[2] * rec.total * 10) / 10 : '';
+  rec.type = [F.nom, ref ? fmtLen(ref[1]) : '', $('fType').value.trim()].filter(Boolean).join(' ');
+  // la bibliothèque apprend la forme des exemples touchés sur cette photo
+  if (S.examples.length && fam === S.fam && fam !== 'autre') {
+    const g = S.gs;
+    learn(fam, Detector.extract(S.planes, S.gw, S.gh, S.examples.map(e => ({ x: e.x * g, y: e.y * g })), S.radius * g).map(Detector.pack));
+  }
+  localStorage.setItem('lastZone', rec.zone);
+  rec.photo = await annotated(rec, pts);
+  // données d'entraînement : photo d'origine + position de chaque pièce (après vos corrections)
+  rec.orig = await new Promise(ok => S.img.toBlob(ok, 'image/jpeg', 0.9));
+  rec.w = S.W; rec.h = S.H; rec.r = Math.round(S.radius * 10) / 10;
+  rec.pts = pts.map(p => [Math.round(p.x), Math.round(p.y)]);
+  await DB.put(rec); $('fNote').value = '';
+  await renderList(); show('sHist');
+};
+function annotated(rec, pts) {
+  const band = Math.round(S.W * 0.12), c = document.createElement('canvas'); c.width = S.W; c.height = S.H + band;
+  const g = c.getContext('2d'); g.drawImage(S.img, 0, band); g.save(); g.translate(0, band); drawMarks(g, 1, pts, true); g.restore();
+  g.fillStyle = '#14213d'; g.fillRect(0, 0, S.W, band);
+  g.fillStyle = '#ffb703'; g.font = `bold ${band * 0.5}px system-ui`; g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.fillText(`TOTAL : ${rec.total}`, band * 0.2, band * 0.36);
+  g.fillStyle = '#fff'; g.font = `${band * 0.22}px system-ui`;
+  g.fillText(`${rec.type} · ${rec.zone || 'zone ?'} · ${rec.date.replace('T', ' ')}`, band * 0.2, band * 0.78);
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85));
+}
+
+// ---------- Historique et exports ----------
+async function renderList() {
+  const items = await DB.all(), L = $('list'); L.innerHTML = '';
+  if (!items.length) { L.innerHTML = '<p class="empty">Aucun comptage enregistré.</p>'; return; }
+  for (const it of items) {
+    const d = document.createElement('div'); d.className = 'item';
+    const url = URL.createObjectURL(it.photo);
+    d.innerHTML = `<img src="${url}"><div class="t"><b>${it.total}</b> ${esc(it.type)}<br>${esc(it.zone)}<br><small>${it.date.replace('T', ' ')}</small></div>`;
+    const sh = document.createElement('button'); sh.textContent = '📤 Photo'; sh.onclick = () => share(it.photo, `comptage_${fileName(it)}.jpg`, 'image/jpeg');
+    const del = document.createElement('button'); del.textContent = '🗑'; del.className = 'bad';
+    del.onclick = async () => { if (del.dataset.c) { await DB.del(it.id); renderList(); } else { del.dataset.c = 1; del.textContent = 'Sûr ?'; } };
+    d.append(sh, del); L.appendChild(d);
+  }
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function fileName(it) { return (it.date.replace(/[-:T]/g, '').slice(0, 12) + '_' + it.type + '_' + it.zone).replace(/[^\w\-]+/g, '_'); }
+async function share(blob, name, type) {
+  const file = new File([blob], name, { type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+$('csvAll').onclick = async () => {
+  const items = await DB.all(), q = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const n = v => v === '' || v == null ? '' : String(v).replace('.', ',');
+  const rows = [['Date', 'Heure', 'Matériel', 'Réf. Metrix', 'Longueur (m)', 'Zone', 'Total', 'Poids unitaire (kg)', 'Poids total (kg)', 'Détectés auto', 'Ajoutés main', 'Remarque']]
+    .concat(items.map(it => [it.date.slice(0, 10), it.date.slice(11, 16), it.type, it.code || '', n(it.len), it.zone, it.total, n(it.kg), n(it.kgTotal), it.auto, it.manual, it.note]));
+  const csv = '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n');
+  share(new Blob([csv], { type: 'text/csv' }), `comptages_${localISO(new Date()).slice(0, 10)}.csv`, 'text/csv');
+};
+$('trainExp').onclick = async () => {
+  const items = (await DB.all()).filter(it => it.orig && it.pts);
+  if (!items.length) { $('list').insertAdjacentHTML('afterbegin', '<p class="empty">Aucun comptage avec données d\'entraînement pour l\'instant.</p>'); return; }
+  const b64 = blob => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+  const out = { format: 'comptage-echafaudage/entrainement', version: 1, items: [] };
+  for (const it of items) out.items.push({ fam: it.fam || 'autre', type: it.type, date: it.date, w: it.w, h: it.h, r: it.r, points: it.pts, image: await b64(it.orig) });
+  share(new Blob([JSON.stringify(out)], { type: 'application/json' }), `entrainement_${localISO(new Date()).slice(0, 10)}_${items.length}photos.json`, 'application/json');
+};
+$('openHist').onclick = async () => { await renderList(); show('sHist'); };
+$('openLib').onclick = () => { renderLib(); show('sLib'); };
+function renderLib() {
+  const L = $('libList'), l = learned(); L.innerHTML = '';
+  for (const [k, f] of Object.entries(METRIX)) {
+    const d = document.createElement('div'); d.className = 'lib';
+    const seeds = (SEEDS[k] || []).length, mine = (l[k] || []).length;
+    d.innerHTML = `<h3>${esc(f.nom)}</h3><div>${esc(f.vue)}</div><div>Formes connues : ${seeds} de départ + ${mine} apprises sur vos photos</div>` +
+      (f.refs.length ? '<table><tr><th>Réf.</th><th>Longueur</th><th>Poids</th></tr>' + f.refs.map(r => `<tr><td>${r[0]}</td><td>${fmtLen(r[1])}</td><td>${String(r[2]).replace('.', ',')} kg</td></tr>`).join('') + '</table>' : '');
+    if (mine) {
+      const b = document.createElement('button'); b.textContent = 'Oublier les formes apprises'; b.style.marginTop = '8px';
+      b.onclick = () => { if (!b.dataset.c) { b.dataset.c = 1; b.textContent = 'Sûr ? Touchez encore'; return; } const x = learned(); delete x[k]; localStorage.setItem(LIB_KEY, JSON.stringify(x)); renderLib(); };
+      d.appendChild(b);
+    }
+    L.appendChild(d);
+  }
+}
+
+// ---------- Démarrage ----------
+DB.open().catch(() => alert('Stockage indisponible : les comptages ne pourront pas être enregistrés.'));
+if ('serviceWorker' in navigator && location.protocol === 'https:' && window.ENABLE_SW) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

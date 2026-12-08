@@ -101,6 +101,8 @@
     const nw0 = Math.round(w * base), nh0 = Math.round(h * base);
     const img0 = planes.map(P => resize(P, w, h, nw0, nh0));
     const temps = examples.map(e => patch(img0, nw0, nh0, Math.round(e.x * base), Math.round(e.y * base), R));
+    if (opts.library) for (const t of opts.library) if (t[0].length === temps[0]?.[0]?.length || !temps.length) temps.push(t);
+    if (!temps.length) return [];
     const cands = [];
     for (const sc of scales) {
       const f = base * sc, nw = Math.round(w * f), nh = Math.round(h * f);
@@ -137,6 +139,58 @@
     return kept;
   }
 
-  const api = { prepare, select };
+
+  // Extrait les gabarits (format bibliothèque) des exemples donnés.
+  function extract(planes, w, h, examples, radius, R) {
+    R = R || 8;
+    const base = R / radius, nw = Math.round(w * base), nh = Math.round(h * base);
+    const img = planes.map(P => resize(P, w, h, nw, nh));
+    return examples.map(e => patch(img, nw, nh, Math.round(e.x * base), Math.round(e.y * base), R));
+  }
+
+  function dot(a, b) { let s = 0; for (let p = 0; p < a.length; p++) for (let i = 0; i < a[p].length; i++) s += a[p][i] * b[p][i]; return s; }
+
+  // Estime la taille d'une pièce touchée en la comparant aux gabarits de la bibliothèque.
+  // Cherche aussi le meilleur centre autour du point touché. Retourne {x,y,r,score}.
+  function estimate(planes, w, h, pt, library, R) {
+    R = R || 8;
+    if (!library || !library.length) return null;
+    const M = Math.max(w, h); let best = { score: -2 };
+    for (let r = M * 0.008; r <= M * 0.09; r *= 1.08) {
+      const base = R / r, nw = Math.round(w * base), nh = Math.round(h * base);
+      if (nw < 2 * R + 3 || nh < 2 * R + 3) continue;
+      const img = planes.map(P => resize(P, w, h, nw, nh));
+      const cx = Math.round(pt.x * base), cy = Math.round(pt.y * base);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const t = patch(img, nw, nh, cx + dx, cy + dy, R);
+        for (const L of library) { const v = dot(t, L); if (v > best.score) best = { score: v, r, x: (cx + dx + 0.5) / base, y: (cy + dy + 0.5) / base }; }
+      }
+    }
+    return best;
+  }
+
+  // Sérialisation compacte d'un gabarit (entiers -127..127 en base64).
+  function pack(t) {
+    const n = t[0].length, b = new Int8Array(3 * n);
+    let m = 0; for (const v of t) for (const x of v) m = Math.max(m, Math.abs(x));
+    t.forEach((v, p) => v.forEach((x, i) => { b[p * n + i] = Math.round(x / m * 127); }));
+    let s = ''; for (const x of new Uint8Array(b.buffer)) s += String.fromCharCode(x);
+    return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64'));
+  }
+  function unpack(str) {
+    const s = typeof atob !== 'undefined' ? atob(str) : Buffer.from(str, 'base64').toString('binary');
+    const b = new Int8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = (s.charCodeAt(i) << 24) >> 24;
+    const n = b.length / 3, t = [0, 1, 2].map(p => Float32Array.from(b.subarray(p * n, (p + 1) * n)));
+    let q = 0; for (const v of t) for (const x of v) q += x * x; q = Math.sqrt(q) || 1;
+    for (const v of t) for (let i = 0; i < n; i++) v[i] /= q;
+    return t;
+  }
+
+  // Garde les k gabarits de la bibliothèque les plus proches de la pièce t (plus rapide, moins de faux repères).
+  function nearest(t, library, k) {
+    return library.map(L => [dot(t, L), L]).sort((a, b) => b[0] - a[0]).slice(0, k).map(x => x[1]);
+  }
+
+  const api = { prepare, select, extract, estimate, nearest, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Detector = api;
 })(typeof self !== 'undefined' ? self : this);
